@@ -269,7 +269,7 @@ input[type=file]{padding:8px}
 const SUPABASE_URL = "https://yuojyomsrivfwpyzewhj.supabase.co";
 const SUPABASE_KEY = "sb_publishable_S8CGulSzKL9zN8x0egLslg_t2JHxCGp";
 /* RAZORPAY: paste your Razorpay Key ID (rzp_test_... or rzp_live_...) */
-const RAZORPAY_KEY = "";
+const RAZORPAY_KEY = "rzp_live_SvD983baZpuP2A";
 const PRICE = 99;   // rupees
 /* ===================================================== */
 const READY = !!(SUPABASE_URL && SUPABASE_KEY);
@@ -373,6 +373,9 @@ async function saveCard(payId){
   const id = crypto.randomUUID().replace(/-/g,"").slice(0,12);
   const r = await fetch(SUPABASE_URL+"/rest/v1/cards",{method:"POST",headers:{...H,Prefer:"return=minimal"},
     body:JSON.stringify({id,to_name:DATA.to,msg:DATA.msg,p1:DATA.p1,p2:DATA.p2,pay_id:payId})});
+  if(r.status===409){ // this payment already has a card (e.g. a retry): reuse its link
+    const q = await fetch(`${SUPABASE_URL}/rest/v1/cards?pay_id=eq.${encodeURIComponent(payId)}&select=id`,{headers:H}); const [row] = await q.json();
+    if(row){ lastPay = null; showDone(location.origin + location.pathname + "?c=" + row.id); document.body.classList.remove("pv-on"); $("nav").hidden = true; show("done"); return; } }
   if(!r.ok){ let t=""; try{ t=(await r.json()).message||""; }catch(e){} $("pub").textContent = "Retry saving my card"; throw new Error((r.status===404||/cards/.test(t) ? "The cards table was not found in Supabase. Run SUPABASE_SETUP.sql in the SQL editor, then tap Retry. " : "Could not save the card ("+r.status+"). ") + "Your payment ID is "+payId+"."); }
   lastPay = null;
   const url = location.origin + location.pathname + "?c=" + id;
