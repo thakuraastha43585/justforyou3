@@ -66,7 +66,7 @@ footer{margin-top:40px;font-size:13px;text-align:center;opacity:.7;display:flex;
   <p style="text-align:center;font-size:13px;opacity:.7;margin-top:8px">Watch it all first. Pay ₹<span class="price">99</span> at the end to get your link and QR.</p>
 </form>
 <div id="status" role="status"></div>
-<footer><a href="#about">About</a><a href="#pricing">Pricing</a><a href="#terms">Terms</a><a href="#privacy">Privacy</a><a href="#refunds">Refunds</a><a href="#shipping">Delivery</a><a href="#contact">Contact</a><span>Version 4</span></footer>
+<footer><a href="#about">About</a><a href="#pricing">Pricing</a><a href="#terms">Terms</a><a href="#privacy">Privacy</a><a href="#refunds">Refunds</a><a href="#shipping">Delivery</a><a href="#contact">Contact</a><span>Version 6</span></footer>
 <details id="policies"><summary>Policies</summary>
 <div style="font-size:14px;text-align:left">
 <h3 id="about">About us</h3><p>We make personalised online greeting pages that you can share with a link or QR code.</p>
@@ -99,7 +99,7 @@ footer{margin-top:40px;font-size:13px;text-align:center;opacity:.7;display:flex;
 </div>
 
 <script>
-// Safe to be public. NEVER put the Razorpay Key SECRET or a Supabase secret key in this file.
+// Safe to be public. No Razorpay secret is used.
 window.CONFIG = {
   SUPABASE_URL: "https://yuojyomsrivfwpyzewhj.supabase.co",
   SUPABASE_KEY: "sb_publishable_S8CGulSzKL9zN8x0egLslg_t2JHxCGp",
@@ -146,7 +146,8 @@ window.api = async function ({ action, ...b }) {
   if (action === "quote") return { amount: priceFor(b.code) };
   if (action === "ai") return writeMessage(b);
   if (action === "create") return db("surprise_create", { p_card: b.card, p_amount: priceFor(b.code) });
-  return db("surprise_get", { p_id: b.id });   // "verify" and "get": the database asks Razorpay if it was paid
+  if (action === "verify") return db("surprise_paid", { p_id: b.id, p_payment: b.razorpay_payment_id });
+  return db("surprise_get", { p_id: b.id });
 };
 </script>
 <script>
@@ -2628,11 +2629,13 @@ $("copy").onclick = async () => {
   try { await navigator.clipboard.writeText($("link").value); $("payStatus").textContent = "Link copied."; }
   catch { $("link").select(); $("payStatus").textContent = "Press and hold the link to copy."; }
 };
-const remember = id => { try { localStorage.setItem("ny-card", id); } catch {} };
+const remember = id => { try { localStorage.setItem("ny-card", id); localStorage.removeItem("ny-pay"); } catch {} };
 /* If someone paid and then closed the tab (common with UPI apps), give the link back */
 (async () => {
   let id; try { id = localStorage.getItem("ny-card"); } catch {}
   if (!id || shared) return;
+  let paid; try { paid = localStorage.getItem("ny-pay"); } catch {}
+  if (paid) { try { await window.api({ action: "verify", id, razorpay_payment_id: paid }); } catch {} }
   try { await window.api({ action: "get", id }); if (!frame() && $("sheet").style.display !== "block") showLink(id, "Your last surprise 🎉"); } catch {}
 })();
 
@@ -2646,12 +2649,19 @@ async function pay() {
     if (o.free) { showLink(o.id, "Your surprise is ready 🎉"); $("payBtn").disabled = false; return; }
     if (!window.Razorpay) { $("payBtn").disabled = false; return say("Payment window didn't load. Check your internet and reload."); }
     new Razorpay({
-      key: window.CONFIG.RAZORPAY_KEY_ID, order_id: o.orderId, amount: o.amount, currency: "INR",
+      key: window.CONFIG.RAZORPAY_KEY_ID, amount: o.amount, currency: "INR",
       name: "New Year Surprise", description: "Your special link and QR", theme: { color: "#4a2268" },
       handler: async res => {
         say("Confirming payment…");
-        try { await window.api({ action: "verify", id: o.id, ...res }); showLink(o.id, "Your surprise is ready 🎉"); }
-        catch { showLink(o.id, "Payment received. Here is your link"); say("If it doesn't open yet, try again in a minute."); }
+        // keep the payment ID, so a closed or reloaded page can still finish
+        try { localStorage.setItem("ny-pay", res.razorpay_payment_id); } catch {}
+        for (let i = 0; i < 3; i++) {
+          try {
+            await window.api({ action: "verify", id: o.id, ...res });
+            showLink(o.id, "Your surprise is ready 🎉"); $("payBtn").disabled = false; return;
+          } catch { await new Promise(r => setTimeout(r, 1500)); }
+        }
+        say("Payment done, but saving failed. Check your internet and reload. Payment ID: " + res.razorpay_payment_id);
         $("payBtn").disabled = false;
       },
       modal: { ondismiss: async () => {
